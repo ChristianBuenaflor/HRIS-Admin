@@ -3,7 +3,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
-import { Avatar, AvatarFallback } from "@/components/ui/avatar";
+import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Label } from "@/components/ui/label";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
@@ -20,20 +20,13 @@ interface Employee {
     first_name: string;
     last_name: string;
     email: string;
-    department_id: number;
-    position_id: number;
+    profile_picture: string | null;
 }
 
 interface LeaveType {
     id: number;
     leave_name: string;
-    description: string;
-    max_days: number;
-    is_paid: boolean;
-    is_active: boolean;
-    is_archived: boolean;
-    created_at: string;
-    updated_at: string;
+    balance_group?: string | null;
 }
 
 interface LeaveRequest {
@@ -54,7 +47,14 @@ interface LeaveRequest {
 
 interface LeaveResponse {
     isSuccess: boolean;
+    message?: string;
     data: LeaveRequest[];
+    summary: {
+        total: number;
+        pending: number;
+        approved: number;
+        rejected: number;
+    };
 }
 
 // Types for GET leaves/employee/ (getAllEmployeeLeaveBalances)
@@ -118,6 +118,12 @@ interface EmployeeLeaveBalanceResponse {
 const LeaveManagement = () => {
     const [activeTab, setActiveTab] = useState('requests');
     const [leaveRequests, setLeaveRequests] = useState<LeaveRequest[]>([]);
+    const [leaveSummary, setLeaveSummary] = useState<LeaveResponse['summary']>({
+        total: 0,
+        pending: 0,
+        approved: 0,
+        rejected: 0,
+    });
     const [selectedRequest, setSelectedRequest] = useState<LeaveRequest | null>(null);
     const [isViewDialogOpen, setIsViewDialogOpen] = useState(false);
     const [loading, setLoading] = useState(false);
@@ -167,8 +173,9 @@ const LeaveManagement = () => {
 
             if (data.isSuccess) {
                 setLeaveRequests(data.data);
+                setLeaveSummary(data.summary);
             } else {
-                setError('Failed to fetch leave requests');
+                setError(data.message || 'Failed to fetch leave requests');
             }
         } catch (err) {
             console.error('Error fetching leave requests:', err);
@@ -273,12 +280,29 @@ const LeaveManagement = () => {
             const result = await response.json();
 
             if (result.isSuccess) {
+                const previousStatus = leaveRequests.find((request) => request.id === id)?.status.toLowerCase();
+                const previousSummaryKey = previousStatus === 'pending'
+                    ? 'pending'
+                    : previousStatus === 'approved'
+                        ? 'approved'
+                        : previousStatus === 'rejected'
+                            ? 'rejected'
+                            : null;
+                const nextSummaryKey = status === 'Approved' ? 'approved' : 'rejected';
+
                 // Update the local state with the updated leave request
                 setLeaveRequests(prev =>
                     prev.map(request =>
                         request.id === id ? { ...request, status: status } : request
                     )
                 );
+                if (previousSummaryKey && previousSummaryKey !== nextSummaryKey) {
+                    setLeaveSummary((summary) => ({
+                        ...summary,
+                        [previousSummaryKey]: Math.max(0, summary[previousSummaryKey] - 1),
+                        [nextSummaryKey]: summary[nextSummaryKey] + 1,
+                    }));
+                }
 
                 // Show success message (you can replace this with a toast notification)
                 alert(`Leave request ${status.toLowerCase()} successfully.`);
@@ -345,9 +369,9 @@ const LeaveManagement = () => {
     };
 
 
-    const pendingRequests = leaveRequests.filter(r => r.status.toLowerCase() === 'pending').length;
-    const approvedRequests = leaveRequests.filter(r => r.status.toLowerCase() === 'approved').length;
-    const rejectedRequests = leaveRequests.filter(r => r.status.toLowerCase() === 'rejected').length;
+    const pendingRequests = leaveSummary.pending;
+    const approvedRequests = leaveSummary.approved;
+    const rejectedRequests = leaveSummary.rejected;
 
     // Aggregates for the balances tab (current page)
     const totalEmployees = pagination.total;
@@ -409,7 +433,17 @@ const LeaveManagement = () => {
 
                 <TabsContent value="requests" className="space-y-6 mt-6">
                     {/* Leave Summary */}
-                    <div className="grid gap-4 md:grid-cols-3">
+                    <div className="grid gap-4 md:grid-cols-4">
+                        <Card>
+                            <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
+                                <CardTitle className="text-sm font-medium">Total Requests</CardTitle>
+                                <div className="h-4 w-4 bg-blue-500 rounded-full"></div>
+                            </CardHeader>
+                            <CardContent>
+                                <div className="text-2xl font-bold text-blue-600">{leaveSummary.total}</div>
+                                <p className="text-xs text-muted-foreground">All requests</p>
+                            </CardContent>
+                        </Card>
                         <Card>
                             <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
                                 <CardTitle className="text-sm font-medium">Pending Requests</CardTitle>
@@ -431,7 +465,7 @@ const LeaveManagement = () => {
                             <CardContent>
                                 <div className="text-2xl font-bold text-green-600">{approvedRequests}</div>
                                 <p className="text-xs text-muted-foreground">
-                                    This month
+                                    All requests
                                 </p>
                             </CardContent>
                         </Card>
@@ -444,7 +478,7 @@ const LeaveManagement = () => {
                             <CardContent>
                                 <div className="text-2xl font-bold text-red-600">{rejectedRequests}</div>
                                 <p className="text-xs text-muted-foreground">
-                                    This month
+                                    All requests
                                 </p>
                             </CardContent>
                         </Card>
@@ -481,6 +515,12 @@ const LeaveManagement = () => {
                                             <TableRow key={request.id}>
                                                 <TableCell className="flex items-center space-x-3">
                                                     <Avatar>
+                                                        {request.employee.profile_picture && (
+                                                            <AvatarImage
+                                                                src={request.employee.profile_picture}
+                                                                alt={getEmployeeName(request.employee)}
+                                                            />
+                                                        )}
                                                         <AvatarFallback>
                                                             {getInitials(request.employee.first_name, request.employee.last_name)}
                                                         </AvatarFallback>
@@ -493,9 +533,16 @@ const LeaveManagement = () => {
                                                     </div>
                                                 </TableCell>
                                                 <TableCell>
-                                                    <Badge variant="outline" className={getLeaveTypeColor(request.leave_type.leave_name)}>
-                                                        {request.leave_type.leave_name}
-                                                    </Badge>
+                                                    <div className="flex flex-col items-start gap-1">
+                                                        <Badge variant="outline" className={getLeaveTypeColor(request.leave_type.leave_name)}>
+                                                            {request.leave_type.leave_name}
+                                                        </Badge>
+                                                        {request.leave_type.balance_group && (
+                                                            <span className="text-xs text-muted-foreground">
+                                                                Balance group: {request.leave_type.balance_group}
+                                                            </span>
+                                                        )}
+                                                    </div>
                                                 </TableCell>
                                                 <TableCell>{request.total_days} day{request.total_days > 1 ? 's' : ''}</TableCell>
                                                 <TableCell>
@@ -780,6 +827,12 @@ const LeaveManagement = () => {
                         <div className="space-y-4">
                             <div className="flex items-center space-x-4">
                                 <Avatar className="h-12 w-12">
+                                    {selectedRequest.employee.profile_picture && (
+                                        <AvatarImage
+                                            src={selectedRequest.employee.profile_picture}
+                                            alt={getEmployeeName(selectedRequest.employee)}
+                                        />
+                                    )}
                                     <AvatarFallback>
                                         {getInitials(selectedRequest.employee.first_name, selectedRequest.employee.last_name)}
                                     </AvatarFallback>
@@ -801,6 +854,11 @@ const LeaveManagement = () => {
                                         <Badge variant="outline" className={getLeaveTypeColor(selectedRequest.leave_type.leave_name)}>
                                             {selectedRequest.leave_type.leave_name}
                                         </Badge>
+                                        {selectedRequest.leave_type.balance_group && (
+                                            <span className="mt-1 block text-muted-foreground">
+                                                Balance group: {selectedRequest.leave_type.balance_group}
+                                            </span>
+                                        )}
                                     </p>
                                 </div>
                                 <div>

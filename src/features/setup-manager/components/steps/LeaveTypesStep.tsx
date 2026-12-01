@@ -17,6 +17,7 @@ import api from '@/utils/axios';
 interface BackendLeaveType {
     id: number;
     leave_name: string;
+    balance_group?: string | null;
     description: string;
     max_days: number;
     is_paid: boolean;
@@ -79,20 +80,24 @@ interface ApiErrorResponse {
 type LeaveTypeForm = {
     name: string;
     maxDays: number;
+    balanceGroup: string;
     isPaid: boolean;
     description: string;
     requiresApproval: boolean;
     employeeIds: number[];
+    employeeAllocations: Record<number, number>;
     isActive: boolean;
 };
 
 const emptyLeaveTypeForm: LeaveTypeForm = {
     name: '',
     maxDays: 0,
+    balanceGroup: '',
     isPaid: true,
     description: '',
     requiresApproval: true,
     employeeIds: [],
+    employeeAllocations: {},
     isActive: true
 };
 
@@ -126,6 +131,10 @@ export const LeaveTypesStep: React.FC<StepComponentProps> = ({ setupData, setSet
             requiresApproval: true, // Default since backend doesn't have this field
             description: leaveType.description || '',
             isPaid: leaveType.is_paid,
+            balanceGroup: leaveType.balance_group || '',
+            employeeIds: getAssignedEmployees(leaveType).map(
+                (assignment) => assignment.employee_id
+            ),
         }));
     };
 
@@ -133,22 +142,25 @@ export const LeaveTypesStep: React.FC<StepComponentProps> = ({ setupData, setSet
     const frontendToBackendFormat = (frontendData: {
         name: string;
         maxDays: number;
+        balanceGroup: string;
         isPaid: boolean;
         description: string;
         isActive: boolean;
         employeeIds: number[];
+        employeeAllocations: Record<number, number>;
     }) => {
         const employeeIds = [...new Set(frontendData.employeeIds)];
 
         return {
             leave_name: frontendData.name,
+            balance_group: frontendData.balanceGroup.trim() || null,
             max_days: frontendData.maxDays,
             is_paid: frontendData.isPaid,
             description: frontendData.description,
             is_active: frontendData.isActive,
             employees: employeeIds.map((employeeId) => ({
                 employee_id: employeeId,
-                allocated_days: frontendData.maxDays,
+                allocated_days: frontendData.employeeAllocations[employeeId] ?? frontendData.maxDays,
             })),
         };
     };
@@ -235,6 +247,14 @@ export const LeaveTypesStep: React.FC<StepComponentProps> = ({ setupData, setSet
             return;
         }
 
+        const invalidAllocation = newLeave.employeeIds.find((employeeId) =>
+            (newLeave.employeeAllocations[employeeId] ?? newLeave.maxDays) < 0
+        );
+        if (invalidAllocation !== undefined) {
+            toast.error('Employee allocations cannot be negative');
+            return;
+        }
+
         try {
             setIsSaving(true);
             const backendData = frontendToBackendFormat(newLeave);
@@ -243,6 +263,7 @@ export const LeaveTypesStep: React.FC<StepComponentProps> = ({ setupData, setSet
                 ? await api.post('/create/leave-types', backendData)
                 : await api.post(`/update/leave-types/${editingLeaveTypeId}`, {
                     leave_name: backendData.leave_name,
+                    balance_group: backendData.balance_group,
                     description: backendData.description,
                     max_days: backendData.max_days,
                     is_paid: backendData.is_paid,
@@ -308,9 +329,16 @@ export const LeaveTypesStep: React.FC<StepComponentProps> = ({ setupData, setSet
             leaveType.employee_leave_types !== undefined
             || leaveType.employeeLeaveTypes !== undefined
             || leaveType.assigned_employees !== undefined;
-        const employeeIds = hasAssignmentRelationship
+        const assignments = hasAssignmentRelationship
             ? getAssignedEmployees(leaveType).map((assignment) => assignment.employee_id)
             : assignedEmployeeIds[leaveType.id] ?? [];
+        const employeeIds = assignments;
+        const employeeAllocations = hasAssignmentRelationship
+            ? getAssignedEmployees(leaveType).reduce<Record<number, number>>((allocations, assignment) => {
+                allocations[assignment.employee_id] = assignment.allocated_days;
+                return allocations;
+            }, {})
+            : {};
 
         setEditingLeaveTypeId(leaveType.id);
         setAssignedEmployeeIds((currentAssignments) => ({
@@ -320,10 +348,12 @@ export const LeaveTypesStep: React.FC<StepComponentProps> = ({ setupData, setSet
         setNewLeave({
             name: leaveType.leave_name,
             maxDays: leaveType.max_days,
+            balanceGroup: leaveType.balance_group || '',
             isPaid: leaveType.is_paid,
             description: leaveType.description || '',
             requiresApproval: true,
             employeeIds,
+            employeeAllocations,
             isActive: leaveType.is_active
         });
     };
@@ -371,6 +401,7 @@ export const LeaveTypesStep: React.FC<StepComponentProps> = ({ setupData, setSet
                         requiresApproval: newLeave.requiresApproval,
                         description: newLeave.description,
                         isPaid: newLeave.isPaid,
+                        balanceGroup: newLeave.balanceGroup,
                         isActive: newLeave.isActive
                     }
                 ]
@@ -378,10 +409,12 @@ export const LeaveTypesStep: React.FC<StepComponentProps> = ({ setupData, setSet
             setNewLeave({
                 name: '',
                 maxDays: 0,
+                balanceGroup: '',
                 isPaid: true,
                 description: '',
                 requiresApproval: true,
                 employeeIds: [],
+                employeeAllocations: {},
                 isActive: true
             });
             toast.success('Leave type added to setup (will be saved later)');
@@ -401,7 +434,15 @@ export const LeaveTypesStep: React.FC<StepComponentProps> = ({ setupData, setSet
             ...newLeave,
             employeeIds: checked
                 ? [...newLeave.employeeIds, employeeId]
-                : newLeave.employeeIds.filter(id => id !== employeeId)
+                : newLeave.employeeIds.filter(id => id !== employeeId),
+            employeeAllocations: checked
+                ? {
+                    ...newLeave.employeeAllocations,
+                    [employeeId]: newLeave.employeeAllocations[employeeId] ?? newLeave.maxDays,
+                }
+                : Object.fromEntries(
+                    Object.entries(newLeave.employeeAllocations).filter(([id]) => Number(id) !== employeeId)
+                ),
         });
     };
 
@@ -442,11 +483,16 @@ export const LeaveTypesStep: React.FC<StepComponentProps> = ({ setupData, setSet
                     <h4 className="font-medium">
                         {editingLeaveTypeId === null ? 'Add New Leave Type' : 'Edit Leave Type'}
                     </h4>
-                    <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-3">
+                    <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-5 gap-3">
                         <Input
                             placeholder="Leave type name"
                             value={newLeave.name}
                             onChange={(e) => setNewLeave({ ...newLeave, name: e.target.value })}
+                        />
+                        <Input
+                            placeholder="Balance group (optional)"
+                            value={newLeave.balanceGroup}
+                            onChange={(e) => setNewLeave({ ...newLeave, balanceGroup: e.target.value })}
                         />
                         <Input
                             type="number"
@@ -509,13 +555,29 @@ export const LeaveTypesStep: React.FC<StepComponentProps> = ({ setupData, setSet
                             ) : (
                                 <div className="grid grid-cols-1 gap-2 md:grid-cols-2">
                                     {filteredEmployees.map((employee) => (
-                                        <label key={employee.id} className="flex items-center gap-2 text-sm">
+                                    <div key={employee.id} className="flex items-center gap-2 text-sm">
                                             <Checkbox
                                                 checked={newLeave.employeeIds.includes(employee.id)}
                                                 onCheckedChange={(checked) => toggleEmployee(employee.id, checked === true)}
                                             />
-                                            <span>{employee.name}</span>
-                                        </label>
+                                        <span className="min-w-0 flex-1 truncate">{employee.name}</span>
+                                        {newLeave.employeeIds.includes(employee.id) && (
+                                            <Input
+                                                type="number"
+                                                min="0"
+                                                aria-label={`${employee.name} allocated days`}
+                                                className="h-8 w-24"
+                                                value={newLeave.employeeAllocations[employee.id] ?? newLeave.maxDays}
+                                                onChange={(event) => setNewLeave({
+                                                    ...newLeave,
+                                                    employeeAllocations: {
+                                                        ...newLeave.employeeAllocations,
+                                                        [employee.id]: Number(event.target.value),
+                                                    },
+                                                })}
+                                            />
+                                        )}
+                                    </div>
                                     ))}
                                 </div>
                             )}

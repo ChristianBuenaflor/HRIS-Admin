@@ -46,6 +46,7 @@ export interface LeaveType extends BaseEntity {
     requiresApproval: boolean;
     description: string;
     isPaid?: boolean;
+    balanceGroup?: string;
     employeeIds?: number[];
     isActive?: boolean;
 }
