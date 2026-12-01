@@ -1,4 +1,5 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef, type FormEvent } from 'react';
+import axios from 'axios';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -9,10 +10,11 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, Di
 import { Label } from "@/components/ui/label";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Separator } from "@/components/ui/separator";
-import { Search, Edit, Eye, Users, UserCheck, UserX, Plus, Download, Filter, PhilippinePeso, FileCheck, FileText } from "lucide-react";
+import { Search, Edit, Eye, EyeOff, KeyRound, MoreVertical, Users, UserCheck, UserX, Plus, Download, Filter, PhilippinePeso, FileCheck, FileText } from "lucide-react";
 import EmployeeDialog from './components/EmployeeDialog';
 import CreateEmployeeModal from './components/CreateEmployeeModal';
 import api from '@/utils/axios'
+import { toast } from 'sonner';
 import type {
     Employee,
     Department,
@@ -42,6 +44,14 @@ const Employees = () => {
     const [selectedEmployee, setSelectedEmployee] = useState<Employee | null>(null);
     const [isViewDialogOpen, setIsViewDialogOpen] = useState(false);
     const [editingEmployee, setEditingEmployee] = useState<Employee | null>(null);
+    const [passwordResetEmployee, setPasswordResetEmployee] = useState<Employee | null>(null);
+    const [newPassword, setNewPassword] = useState('');
+    const [confirmPassword, setConfirmPassword] = useState('');
+    const [showNewPassword, setShowNewPassword] = useState(false);
+    const [showConfirmPassword, setShowConfirmPassword] = useState(false);
+    const [isResettingPassword, setIsResettingPassword] = useState(false);
+    const [openActionsEmployeeId, setOpenActionsEmployeeId] = useState<number | null>(null);
+    const actionMenuRef = useRef<HTMLDivElement | null>(null);
     const [loading, setLoading] = useState(true);
     const [error, setError] = useState<string | null>(null);
     const [summary, setSummary] = useState({ total_employees: 0, active_employees: 0, inactive_employees: 0 });
@@ -205,6 +215,26 @@ const Employees = () => {
         fetchAllowanceTypes();
     }, []);
 
+    useEffect(() => {
+        if (openActionsEmployeeId === null) return;
+
+        const closeOnOutsideClick = (event: PointerEvent) => {
+            if (event.target instanceof Node && !actionMenuRef.current?.contains(event.target)) {
+                setOpenActionsEmployeeId(null);
+            }
+        };
+        const closeOnEscape = (event: KeyboardEvent) => {
+            if (event.key === 'Escape') setOpenActionsEmployeeId(null);
+        };
+
+        document.addEventListener('pointerdown', closeOnOutsideClick);
+        document.addEventListener('keydown', closeOnEscape);
+        return () => {
+            document.removeEventListener('pointerdown', closeOnOutsideClick);
+            document.removeEventListener('keydown', closeOnEscape);
+        };
+    }, [openActionsEmployeeId]);
+
     const handleViewEmployee = async (employee: Employee) => {
         setSelectedEmployee(employee);
         setIsViewDialogOpen(true);
@@ -213,6 +243,46 @@ const Employees = () => {
         const detailedEmployee = await fetchEmployeeDetails(employee.id);
         if (detailedEmployee) {
             setSelectedEmployee(detailedEmployee);
+        }
+    };
+
+    const handleResetPassword = async (event: FormEvent<HTMLFormElement>) => {
+        event.preventDefault();
+        if (!passwordResetEmployee) return;
+
+        if (newPassword.length < 6) {
+            toast.error('Password must be at least 6 characters.');
+            return;
+        }
+        if (newPassword !== confirmPassword) {
+            toast.error('Passwords do not match.');
+            return;
+        }
+
+        setIsResettingPassword(true);
+        try {
+            const response = await api.post('/employees/reset-password', {
+                employee_id: passwordResetEmployee.id,
+                new_password: newPassword,
+                new_password_confirmation: confirmPassword,
+            });
+
+            if (!response.data.isSuccess) {
+                toast.error(response.data.message || 'Failed to reset employee password.');
+                return;
+            }
+
+            toast.success(response.data.message || 'Employee password reset successfully.');
+            setPasswordResetEmployee(null);
+            setNewPassword('');
+            setConfirmPassword('');
+            setShowNewPassword(false);
+            setShowConfirmPassword(false);
+        } catch (error: unknown) {
+            const message = axios.isAxiosError(error) ? error.response?.data?.message : undefined;
+            toast.error(message || (error instanceof Error ? error.message : 'Failed to reset employee password.'));
+        } finally {
+            setIsResettingPassword(false);
         }
     };
 
@@ -583,21 +653,66 @@ const Employees = () => {
                                                 {formatDate(employee.hire_date)}
                                             </TableCell>
                                             <TableCell>
-                                                <div className="flex justify-end space-x-2">
+                                                <div
+                                                    className="relative flex justify-end"
+                                                    ref={openActionsEmployeeId === employee.id ? actionMenuRef : null}
+                                                >
                                                     <Button
                                                         variant="ghost"
-                                                        size="sm"
-                                                        onClick={() => handleViewEmployee(employee)}
+                                                        size="icon"
+                                                        aria-label={`Actions for ${employee.first_name} ${employee.last_name}`}
+                                                        aria-haspopup="menu"
+                                                        aria-expanded={openActionsEmployeeId === employee.id}
+                                                        onClick={() => setOpenActionsEmployeeId(
+                                                            openActionsEmployeeId === employee.id ? null : employee.id
+                                                        )}
                                                     >
-                                                        <Eye className="h-4 w-4" />
+                                                        <MoreVertical className="h-4 w-4" />
                                                     </Button>
-                                                    <Button
-                                                        variant="ghost"
-                                                        size="sm"
-                                                        onClick={() => setEditingEmployee(employee)}
-                                                    >
-                                                        <Edit className="h-4 w-4" />
-                                                    </Button>
+                                                    {openActionsEmployeeId === employee.id && (
+                                                        <div
+                                                            role="menu"
+                                                            aria-label={`Actions for ${employee.first_name} ${employee.last_name}`}
+                                                            className="absolute right-0 top-full z-30 mt-1 min-w-40 rounded-md border bg-popover p-1 text-popover-foreground shadow-md"
+                                                        >
+                                                            <button
+                                                                type="button"
+                                                                role="menuitem"
+                                                                className="flex h-9 w-full items-center gap-2 rounded-sm px-3 text-left text-sm hover:bg-accent focus-visible:bg-accent focus-visible:outline-none"
+                                                                onClick={() => {
+                                                                    setOpenActionsEmployeeId(null);
+                                                                    handleViewEmployee(employee);
+                                                                }}
+                                                            >
+                                                                <Eye className="h-4 w-4" />
+                                                                View
+                                                            </button>
+                                                            <button
+                                                                type="button"
+                                                                role="menuitem"
+                                                                className="flex h-9 w-full items-center gap-2 rounded-sm px-3 text-left text-sm hover:bg-accent focus-visible:bg-accent focus-visible:outline-none"
+                                                                onClick={() => {
+                                                                    setOpenActionsEmployeeId(null);
+                                                                    setEditingEmployee(employee);
+                                                                }}
+                                                            >
+                                                                <Edit className="h-4 w-4" />
+                                                                Edit
+                                                            </button>
+                                                            <button
+                                                                type="button"
+                                                                role="menuitem"
+                                                                className="flex h-9 w-full items-center gap-2 rounded-sm px-3 text-left text-sm hover:bg-accent focus-visible:bg-accent focus-visible:outline-none"
+                                                                onClick={() => {
+                                                                    setOpenActionsEmployeeId(null);
+                                                                    setPasswordResetEmployee(employee);
+                                                                }}
+                                                            >
+                                                                <KeyRound className="h-4 w-4" />
+                                                                Reset password
+                                                            </button>
+                                                        </div>
+                                                    )}
                                                 </div>
                                             </TableCell>
                                         </TableRow>
@@ -1398,6 +1513,96 @@ const Employees = () => {
                             Edit Employee
                         </Button>
                     </DialogFooter>
+                </DialogContent>
+            </Dialog>
+
+            <Dialog
+                open={passwordResetEmployee !== null}
+                onOpenChange={(open) => {
+                    if (!open && !isResettingPassword) {
+                        setPasswordResetEmployee(null);
+                        setNewPassword('');
+                        setConfirmPassword('');
+                        setShowNewPassword(false);
+                        setShowConfirmPassword(false);
+                    }
+                }}
+            >
+                <DialogContent className="sm:max-w-md">
+                    <DialogHeader>
+                        <DialogTitle>Reset employee password</DialogTitle>
+                        <DialogDescription>
+                            Set a new password for {passwordResetEmployee?.first_name} {passwordResetEmployee?.last_name}.
+                            Existing login tokens will be revoked.
+                        </DialogDescription>
+                    </DialogHeader>
+                    <form onSubmit={handleResetPassword} className="space-y-4">
+                        <div className="space-y-2">
+                            <Label htmlFor="employee-new-password">New password</Label>
+                            <div className="relative">
+                                <Input
+                                    id="employee-new-password"
+                                    type={showNewPassword ? 'text' : 'password'}
+                                    autoComplete="new-password"
+                                    minLength={6}
+                                    required
+                                    value={newPassword}
+                                    onChange={(event) => setNewPassword(event.target.value)}
+                                    className="pr-12"
+                                />
+                                <button
+                                    type="button"
+                                    aria-label={showNewPassword ? 'Hide new password' : 'Show new password'}
+                                    onClick={() => setShowNewPassword((visible) => !visible)}
+                                    className="absolute inset-y-0 right-0 flex w-11 items-center justify-center text-muted-foreground hover:text-foreground"
+                                >
+                                    {showNewPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                                </button>
+                            </div>
+                        </div>
+                        <div className="space-y-2">
+                            <Label htmlFor="employee-confirm-password">Confirm new password</Label>
+                            <div className="relative">
+                                <Input
+                                    id="employee-confirm-password"
+                                    type={showConfirmPassword ? 'text' : 'password'}
+                                    autoComplete="new-password"
+                                    minLength={6}
+                                    required
+                                    value={confirmPassword}
+                                    onChange={(event) => setConfirmPassword(event.target.value)}
+                                    className="pr-12"
+                                />
+                                <button
+                                    type="button"
+                                    aria-label={showConfirmPassword ? 'Hide confirmation password' : 'Show confirmation password'}
+                                    onClick={() => setShowConfirmPassword((visible) => !visible)}
+                                    className="absolute inset-y-0 right-0 flex w-11 items-center justify-center text-muted-foreground hover:text-foreground"
+                                >
+                                    {showConfirmPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                                </button>
+                            </div>
+                        </div>
+                        <DialogFooter>
+                            <Button
+                                type="button"
+                                variant="outline"
+                                disabled={isResettingPassword}
+                                onClick={() => {
+                                    setPasswordResetEmployee(null);
+                                    setNewPassword('');
+                                    setConfirmPassword('');
+                                    setShowNewPassword(false);
+                                    setShowConfirmPassword(false);
+                                }}
+                            >
+                                Cancel
+                            </Button>
+                            <Button type="submit" disabled={isResettingPassword}>
+                                {isResettingPassword ? 'Resetting...' : 'Reset password'}
+                            </Button>
+                        </DialogFooter>
+                    </form>
                 </DialogContent>
             </Dialog>
         </div>

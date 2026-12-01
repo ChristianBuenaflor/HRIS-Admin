@@ -29,7 +29,8 @@ import {
     Eye,
     Search,
     CheckCircle2,
-    ArrowLeft
+    ArrowLeft,
+    Archive
 } from 'lucide-react';
 import { toast } from 'sonner';
 
@@ -53,6 +54,7 @@ interface ThirteenthMonthPeriod {
     end_date: string;
     is_locked: boolean;
     is_draft: boolean | 0 | 1;
+    is_archived?: boolean | 0 | 1;
     created_at: string;
     updated_at: string;
 }
@@ -144,6 +146,17 @@ const thirteenthMonthAPI = {
         return await response.json();
     },
 
+    async archiveThirteenthMonthPeriod(periodId: string) {
+        const token = localStorage.getItem('token');
+        const response = await fetch(`${BASE_URL_API}/thirteenth-month/archive/${encodeURIComponent(periodId)}`, {
+            method: 'POST',
+            headers: {
+                Authorization: `Bearer ${token}`
+            }
+        });
+        return await response.json();
+    },
+
     // Get employees
     async getEmployees() {
         const token = localStorage.getItem('token');
@@ -213,6 +226,8 @@ export function ChristmasBonus() {
     const [showPeriodRecords, setShowPeriodRecords] = useState(false);
     const [periodToProcess, setPeriodToProcess] = useState<ThirteenthMonthPeriod | null>(null);
     const [processingPeriodId, setProcessingPeriodId] = useState<string | null>(null);
+    const [periodToArchive, setPeriodToArchive] = useState<ThirteenthMonthPeriod | null>(null);
+    const [archivingPeriodId, setArchivingPeriodId] = useState<string | null>(null);
     const [thirteenthMonthRecords, setThirteenthMonthRecords] = useState<ThirteenthMonthRecord[]>([]);
     const [showGenerateDialog, setShowGenerateDialog] = useState(false);
     const [loading, setLoading] = useState(true);
@@ -353,7 +368,8 @@ export function ChristmasBonus() {
             }
 
             if (periodsResponse.isSuccess) {
-                const periodsData = periodsResponse.data || [];
+                const periodsData = (periodsResponse.data || [])
+                    .filter((period: ThirteenthMonthPeriod) => !period.is_archived);
                 setPeriods(periodsData);
                 const currentPeriod = selectedPeriod
                     ? periodsData.find((period: ThirteenthMonthPeriod) => period.id === selectedPeriod.id)
@@ -546,6 +562,30 @@ export function ChristmasBonus() {
             toast.error(error instanceof Error ? error.message : 'Failed to process 13th month period');
         } finally {
             setProcessingPeriodId(null);
+        }
+    };
+
+    const handleArchiveDraft = async () => {
+        if (!periodToArchive) return;
+
+        setArchivingPeriodId(periodToArchive.id);
+        try {
+            const response = await thirteenthMonthAPI.archiveThirteenthMonthPeriod(periodToArchive.id);
+            if (!response.isSuccess) {
+                throw new Error(response.message || 'Failed to archive 13th month period');
+            }
+            toast.success(response.message || '13th month period archived successfully.');
+            setPeriodToArchive(null);
+            if (selectedPeriod?.id === periodToArchive.id) {
+                setSelectedPeriod(null);
+                setShowPeriodRecords(false);
+            }
+            await loadPeriods();
+        } catch (error) {
+            console.error('Failed to archive 13th month period:', error);
+            toast.error(error instanceof Error ? error.message : 'Failed to archive 13th month period');
+        } finally {
+            setArchivingPeriodId(null);
         }
     };
 
@@ -872,16 +912,30 @@ export function ChristmasBonus() {
                                                     View
                                                 </Button>
                                                 {Boolean(period.is_draft) && !period.is_locked && (
-                                                    <Button
-                                                        type="button"
-                                                        size="sm"
-                                                        className="flex-1 gap-1"
-                                                        disabled={processingPeriodId !== null}
-                                                        onClick={() => setPeriodToProcess(period)}
-                                                    >
-                                                        <CheckCircle2 className="w-3 h-3" />
-                                                        Process
-                                                    </Button>
+                                                    <>
+                                                        <Button
+                                                            type="button"
+                                                            size="sm"
+                                                            className="flex-1 gap-1"
+                                                            disabled={processingPeriodId !== null || archivingPeriodId !== null}
+                                                            onClick={() => setPeriodToProcess(period)}
+                                                        >
+                                                            <CheckCircle2 className="w-3 h-3" />
+                                                            Process
+                                                        </Button>
+                                                        <Button
+                                                            type="button"
+                                                            variant="outline"
+                                                            size="sm"
+                                                            aria-label={`Archive ${period.period_name}`}
+                                                            title="Archive draft period"
+                                                            className="px-2 text-red-600 hover:bg-red-50 hover:text-red-700"
+                                                            disabled={processingPeriodId !== null || archivingPeriodId !== null}
+                                                            onClick={() => setPeriodToArchive(period)}
+                                                        >
+                                                            <Archive className="w-3 h-3" />
+                                                        </Button>
+                                                    </>
                                                 )}
                                             </div>
                                         </CardContent>
@@ -1420,6 +1474,35 @@ export function ChristmasBonus() {
                             disabled={processingPeriodId !== null}
                         >
                             {processingPeriodId !== null ? 'Processing...' : 'Process and Lock'}
+                        </Button>
+                    </AlertDialogFooter>
+                </AlertDialogContent>
+            </AlertDialog>
+
+            <AlertDialog
+                open={periodToArchive !== null}
+                onOpenChange={(open) => {
+                    if (!open && archivingPeriodId === null) setPeriodToArchive(null);
+                }}
+            >
+                <AlertDialogContent>
+                    <AlertDialogHeader>
+                        <AlertDialogTitle>Archive 13th month period?</AlertDialogTitle>
+                        <AlertDialogDescription>
+                            Archive {periodToArchive?.period_name}? It will be removed from the active periods list.
+                        </AlertDialogDescription>
+                    </AlertDialogHeader>
+                    <AlertDialogFooter>
+                        <AlertDialogCancel disabled={archivingPeriodId !== null}>
+                            Cancel
+                        </AlertDialogCancel>
+                        <Button
+                            type="button"
+                            variant="destructive"
+                            onClick={handleArchiveDraft}
+                            disabled={archivingPeriodId !== null}
+                        >
+                            {archivingPeriodId !== null ? 'Archiving...' : 'Archive period'}
                         </Button>
                     </AlertDialogFooter>
                 </AlertDialogContent>
